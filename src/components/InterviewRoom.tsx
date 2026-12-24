@@ -48,6 +48,9 @@ function MicIcon({ className }: { className?: string }) {
   );
 }
 
+const VOICE_UNAVAILABLE =
+  "This browser could not read the question aloud. Check that the tab and your device are not muted, then press Repeat question. You can always read the question on screen.";
+
 export function InterviewRoom({
   initialSession,
   voice,
@@ -142,9 +145,8 @@ export function InterviewRoom({
       setPhase("speaking");
       const outcome = await speaker.speak(`Question ${question.position + 1} of ${questionTotal}. ${question.text}`);
       if (token !== askToken.current) return;
-      if (outcome === "unavailable") {
-        setVoiceNotice("The interviewer's voice is not available in this browser, so please read each question on screen.");
-      }
+      if (outcome === "unavailable") setVoiceNotice(VOICE_UNAVAILABLE);
+      else if (outcome === "finished") setVoiceNotice(null);
       setPhase((p) => (p === "speaking" ? "ready" : p));
     },
     [sessionId, speaker],
@@ -157,9 +159,8 @@ export function InterviewRoom({
     setPhase("speaking");
     const outcome = await speaker.speak(current.text);
     if (token !== askToken.current) return;
-    if (outcome === "unavailable") {
-      setVoiceNotice("The interviewer's voice is not available in this browser, so please read each question on screen.");
-    }
+    if (outcome === "unavailable") setVoiceNotice(VOICE_UNAVAILABLE);
+    else if (outcome === "finished") setVoiceNotice(null);
     setPhase((p) => (p === "speaking" ? returnTo : p));
   }, [current, speaker]);
 
