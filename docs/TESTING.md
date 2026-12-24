@@ -1,0 +1,143 @@
+# Testing evidence
+
+Run on 24 December 2026, Windows 11, Node 24.18, Chromium-based browser pane.
+All candidate data used is synthetic.
+
+## 1. Automated tests
+
+`npm test` runs 62 tests in 6 files against an in-memory SQLite database with
+no network access.
+
+| File | Covers |
+|---|---|
+| `tests/rubric.test.ts` | Weights sum to 1, score maths, clamping, confidence, score bands |
+| `tests/questionProvider.test.ts` | Topic round-robin, difficulty fill with notice, ordering, no duplicates |
+| `tests/retry.test.ts` | Backoff retry, non-retriable errors, concurrency cap, rate limiter window |
+| `tests/sessionService.test.ts` | Create idempotency, state machine, answer upsert and revision, skip, end, ownership |
+| `tests/logging.test.ts` | Log lines are single-line and never contain an upstream response body |
+| `tests/evaluationService.test.ts` | Happy path, honesty cases, provider outage and recovery, partial failure, single claim under concurrency, stale lock, database constraints |
+
+`npm run typecheck` and `npm run build` pass.
+
+## 2. Manual run in the browser (no API keys)
+
+Server started with no keys: browser speech + heuristic evaluator.
+
+| Step | Result |
+|---|---|
+| Home page, empty state | "No interviews yet" shown, no console errors |
+| Setup: pick "Full Stack Developer" | Topics prefilled (React, Node.js, SQL, Projects), summary card updates |
+| Continue | Interview created, summary screen shown before the first question |
+| Finish with 3 answered, 1 skipped, 1 not attempted | Report generated (details in section 4) |
+| Reload the report page | Same report served from the database |
+| Home page afterwards | Interview listed as "Report ready" with its score |
+| 375 px wide viewport | No horizontal scrolling on home, setup, interview or report |
+
+## 3. Failure and recovery scenarios
+
+### 3.1 Microphone access blocked (real, in the browser)
+
+The test browser blocks microphone access, so this ran against the real
+`getUserMedia` rejection.
+
+1. "Test microphone" on the summary screen → alert **"Microphone access is
+   blocked"** with three steps: allow the microphone in the address bar, press
+   Start answer again or reload (progress is saved), or type the answer.
+2. "Start answer" on question 1 → the same guidance, with **Try again**,
+   **Type instead** and **Dismiss**. The state returns to Ready, not stuck in
+   Listening.
+3. "Type instead" → the answer was typed, submitted and evaluated normally.
+
+### 3.2 Refresh in the middle of an answer
+
+1. Typed a 68-word answer to question 1 and reloaded the page without submitting.
+2. The app showed **"Resume your interview"** with "0 answered, 0 skipped, 5 to go".
+3. After Resume, question 1 reappeared with the text restored and the note
+   "We restored the answer you had not submitted yet."
+
+### 3.3 Duplicate submission
+
+Double-clicked **Submit answer** on question 2. The interview advanced to
+question 3 only (not 4), and the database holds one answer for question 2.
+Repeating the same `PUT …/answer` request by script returned 200 both times with
+one stored row.
+
+### 3.4 Evaluation provider outage, then recovery
+
+Run with `npm run dev:mock-ai`, which points the server's OpenAI-compatible
+evaluator at `scripts/mock-ai-gateway.mjs`, a local **test double** that can be
+switched into a simulated outage. This exercises the real HTTP path, retries
+and JSON validation, but the gateway is not an AI model and its scores are
+canned.
+
+1. Created an interview, answered all 3 questions, then switched the gateway to
+   return HTTP 503.
+2. Opened the report. After the retries were exhausted the page showed
+   **"We could not evaluate your answers — The evaluation service returned an
+   error. Your answers are saved; try again shortly. Nothing was lost: all 3 of
+   your answers are saved and shown below."** Each answer was labelled
+   "Evaluation failed" with no score.
+3. Switched the gateway back on and pressed **Try the evaluation again**.
+4. The report appeared with 3 of 3 answers scored. No answer was re-entered.
+
+Failed answers are logged as one line each, in the form
+`[evaluation] question <id> failed: EvaluatorError code=unavailable … <- HttpStatusError status=503 …`
+(format covered by `tests/logging.test.ts`).
+
+### 3.5 Transcription service failure
+
+Same setup, calling `POST /api/stt` with a synthetic audio blob:
+
+| Case | Response |
+|---|---|
+| Interview not started | 409 `session_ended` |
+| Valid upload | 200 with the gateway's transcript |
+| No audio | 400 `empty_audio` |
+| `text/plain` upload | 415 `unsupported_audio` |
+| Gateway in outage | 502 `stt_failed`, "The transcription service is having trouble right now." |
+| Gateway restored | 200 |
+
+## 4. Honest evaluation
+
+From the run in section 2 (heuristic evaluator):
+
+| Question | What happened | Shown in the report |
+|---|---|---|
+| 1 | 68-word answer | Score with five criteria and feedback marked "Automated estimate" |
+| 2 | "I am not sure" (4 words) | **Could not be scored**: "The captured answer is only 4 words long, which is too little to assess reliably. Rather than guess, no score is given." |
+| 3 | Skipped | **Skipped**, no score |
+| 4 | 55-word answer | Score, plus one expected point listed as not covered |
+| 5 | Interview ended first | **Not attempted**, no score |
+
+The overall score read "Based on 2 of 5 questions", with **Low confidence** and
+a banner stating the scores are a keyword estimate, not an AI evaluation.
+
+## 5. API checks
+
+| Check | Result |
+|---|---|
+| Report requested without the owner's cookie | 404 |
+| Malformed session id | 404 `not_found` |
+| Create with no topics and 99 questions | 400 `validation_error` |
+| Same create request sent twice | Second call returns 200 with the same session id |
+| Answer after the interview ended | 409 `session_ended` |
+| 9,000-character transcript | 400 `validation_error` |
+| Session payload during an interview | Does not contain `expectedPoints` |
+| Response headers | `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy: microphone=(self)` |
+
+## 6. Not verified
+
+These could not be exercised in the development environment and should be
+checked once keys and a microphone are available:
+
+- **Live Anthropic and OpenAI calls.** No API keys were present. The Claude
+  evaluator compiles against the installed SDK types and its error mapping is
+  written, but it has not made a real request. The OpenAI-compatible evaluator
+  and transcription client were exercised only against the local test double.
+- **Real microphone audio**, in both capture modes (recorded upload and browser
+  speech recognition), and the live transcript display while speaking.
+- **Audible speech output.** The browser `speechSynthesis` path ran without
+  errors, but playback was not listened to. The server TTS route was not called.
+- **The Docker image.** Docker is not installed on the development machine, so
+  the Dockerfile has not been built.
+- **Firefox and Safari.**
