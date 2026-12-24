@@ -5,7 +5,7 @@ All candidate data used is synthetic.
 
 ## 1. Automated tests
 
-`npm test` runs 62 tests in 6 files against an in-memory SQLite database with
+`npm test` runs 78 tests in 7 files against an in-memory SQLite database with
 no network access.
 
 | File | Covers |
@@ -15,6 +15,7 @@ no network access.
 | `tests/retry.test.ts` | Backoff retry, non-retriable errors, concurrency cap, rate limiter window |
 | `tests/sessionService.test.ts` | Create idempotency, state machine, answer upsert and revision, skip, end, ownership |
 | `tests/logging.test.ts` | Log lines are single-line and never contain an upstream response body |
+| `tests/browserSpeech.test.ts` | Question voice against a fake speech engine: installed voice preferred over a network voice, late voice list, an engine that ends without speaking (retry, then reported as unavailable, never as finished), an engine that never starts, cancel and the gap before the next speak |
 | `tests/evaluationService.test.ts` | Happy path, honesty cases, provider outage and recovery, partial failure, single claim under concurrency, stale lock, database constraints |
 
 `npm run typecheck` and `npm run build` pass.
@@ -97,6 +98,24 @@ Same setup, calling `POST /api/stt` with a synthetic audio blob:
 | Gateway in outage | 502 `stt_failed`, "The transcription service is having trouble right now." |
 | Gateway restored | 200 |
 
+### 3.6 Question voice produces no sound
+
+Reported during manual testing: pressing Repeat question gave no sound and no
+message. Reproduced in the desktop app's built-in browser with the page loaded
+in a background tab: the speech engine fired `end` 8 ms after `speak()` with no
+`start` event, and the app treated that as "question read".
+
+After the fix (`src/client/browserSpeech.ts`), the same background-tab run
+logged two attempts (the installed voice, then the browser's default voice),
+both ending without a `start`, and the page showed: "This browser could not
+read the question aloud. Check that the tab and your device are not muted, then
+press Repeat question. You can always read the question on screen." The
+interview continued in the Ready state.
+
+In a foreground tab the engine reported `start` after about 50 ms and `end`
+after 1.4 to 2 seconds for a one-word test, and the status showed Speaking for
+the length of the question.
+
 ## 4. Honest evaluation
 
 From the run in section 2 (heuristic evaluator):
@@ -136,8 +155,11 @@ checked once keys and a microphone are available:
   and transcription client were exercised only against the local test double.
 - **Real microphone audio**, in both capture modes (recorded upload and browser
   speech recognition), and the live transcript display while speaking.
-- **Audible speech output.** The browser `speechSynthesis` path ran without
-  errors, but playback was not listened to. The server TTS route was not called.
+- **Audible speech output.** In a foreground tab the browser speech engine
+  reported `start` and `end` events with realistic durations, but the audio
+  itself was not listened to, and this was checked only in the desktop app's
+  built-in Chromium browser on Windows, not in Chrome, Edge, Firefox or Safari.
+  The server TTS route was not called.
 - **The Docker image.** Docker is not installed on the development machine, so
   the Dockerfile has not been built.
 - **Firefox and Safari.**

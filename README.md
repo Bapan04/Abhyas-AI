@@ -20,7 +20,7 @@ the test evidence in [docs/TESTING.md](docs/TESTING.md).
 | Brief requirement | Where |
 |---|---|
 | Choose a role or several topics, optional difficulty and question count, summary before starting | `/setup`, then the summary screen at `/interview/:id` |
-| Question read aloud (TTS), microphone answer transcribed (STT) and shown | `src/components/InterviewRoom.tsx`, `src/client/useSpeaker.ts`, `src/client/useAnswerCapture.ts` |
+| Question read aloud (TTS), microphone answer transcribed (STT) and shown | `src/components/InterviewRoom.tsx`, `src/client/useSpeaker.ts`, `src/client/browserSpeech.ts`, `src/client/useAnswerCapture.ts` |
 | Repeat, start/stop, submit, skip, end; Ready / Listening / Processing / Speaking states | Interview room status pill and controls |
 | No duplicate submissions | Client in-flight guard + idempotent server routes |
 | Microphone denied, no device, network loss, speech-service failure | Guided recovery messages, typed-answer fallback, saved drafts |
@@ -46,7 +46,7 @@ are scored by a clearly labelled keyword estimate instead of an AI model.
 Other commands:
 
 ```bash
-npm test            # 62 unit and service tests (in-memory SQLite, no network)
+npm test            # 78 unit and service tests (in-memory SQLite, no network)
 npm run typecheck
 npm run build && npm start
 npm run dev:mock-ai # app on :3211 against a local test double for the AI APIs
@@ -200,7 +200,7 @@ Honesty rules:
 |---|---|---|---|
 | LLM | Claude via the official SDK with schema-enforced output; OpenAI-compatible JSON mode as an alternative | Structured output removes parsing failures; one interface keeps vendors swappable | Evaluation takes seconds per answer, so it runs after the response and the report page polls |
 | STT | Server: OpenAI-compatible transcription of the recorded answer. Fallback: browser `SpeechRecognition` | Server STT is consistent across browsers and keeps the key private; the browser fallback needs no key | Server STT is not live (the transcript appears after Stop); browser STT is Chrome/Edge only and sends audio to the browser vendor |
-| TTS | Server: OpenAI-compatible speech. Fallback: browser `speechSynthesis` | Natural voice when a key exists, zero-cost fallback otherwise | Browser voices vary by device |
+| TTS | Server: OpenAI-compatible speech. Fallback: browser `speechSynthesis` | Natural voice when a key exists, zero-cost fallback otherwise | Browser voices vary by device. A browser that cannot speak (muted, no voice installed, page in the background) is detected and the candidate is told; the question stays on screen |
 | Identity | Anonymous httpOnly cookie, no login | The brief does not ask for accounts | Interviews are tied to one browser |
 
 ## Security
@@ -252,7 +252,7 @@ internet access but visitors make no request to Google.
 **Completed:** configuration with summary, the full voice loop with all four
 states and controls, error recovery for microphone, device, network and speech
 failures, per-answer evaluation on five criteria, a persistent report,
-idempotent APIs, a documented schema, 62 automated tests, and browser-verified
+idempotent APIs, a documented schema, 78 automated tests, and browser-verified
 flows including a provider outage and recovery.
 
 **Would improve with more time:** a real MargdarshakAI question adapter, live
