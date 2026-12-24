@@ -11,6 +11,8 @@ import { Alert, Badge, Button, Card, Meter, ScoreRing, StateMessage, cx, toneFor
 const POLL_INTERVAL_MS = 2_000;
 /** While evaluating, re-send the (idempotent) request this often to revive a stalled run. */
 const NUDGE_EVERY_POLLS = 45;
+/** While the evaluation has not started at all, ask again this often. */
+const START_RETRY_EVERY_POLLS = 5;
 
 const CONFIDENCE_COPY: Record<Confidence, { label: string; tone: "green" | "amber" | "red"; text: string }> = {
   high: { label: "High confidence", tone: "green", text: "Most questions were answered and the transcripts were clear." },
@@ -159,6 +161,8 @@ export function ReportView({ sessionId }: { sessionId: string }) {
   const [data, setData] = useState<ReportDTO | null>(null);
   const [error, setError] = useState<{ message: string; notFound: boolean } | null>(null);
   const [retrying, setRetrying] = useState(false);
+  /** Set when asking the server to start the evaluation failed. */
+  const [startError, setStartError] = useState<string | null>(null);
   const requestedRef = useRef(false);
   const pollCount = useRef(0);
 
@@ -179,6 +183,18 @@ export function ReportView({ sessionId }: { sessionId: string }) {
 
   const status = data?.session.status;
 
+  /** Asks the server to start (or resume) the evaluation and records a failure. */
+  const requestStart = useCallback(async (): Promise<boolean> => {
+    try {
+      await api.requestEvaluation(sessionId);
+      setStartError(null);
+      return true;
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : "The evaluation could not be started.");
+      return false;
+    }
+  }, [sessionId]);
+
   // First load, and kick off the evaluation once if it has not run yet.
   useEffect(() => {
     let cancelled = false;
@@ -187,40 +203,40 @@ export function ReportView({ sessionId }: { sessionId: string }) {
       if (cancelled || !report || requestedRef.current) return;
       if (report.session.status === "completed") {
         requestedRef.current = true;
-        try {
-          await api.requestEvaluation(sessionId);
-        } catch {
-          // The poll below reports the state; the retry button covers failure.
-        }
+        await requestStart();
         if (!cancelled) void load();
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [load, sessionId]);
+  }, [load, requestStart]);
 
   // Poll while the evaluation is running.
   useEffect(() => {
     if (status !== "evaluating" && status !== "completed") return;
     const timer = window.setInterval(() => {
       pollCount.current += 1;
-      if (pollCount.current % NUDGE_EVERY_POLLS === 0) {
-        void api.requestEvaluation(sessionId).catch(() => {});
-      }
+      // "completed" means no run has claimed the session yet, so keep asking;
+      // "evaluating" only needs a nudge in case the run died.
+      const every = status === "completed" ? START_RETRY_EVERY_POLLS : NUDGE_EVERY_POLLS;
+      if (pollCount.current % every === 0) void requestStart();
       void load();
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [load, sessionId, status]);
+  }, [load, requestStart, status]);
 
   const retryEvaluation = async () => {
     if (retrying) return;
     setRetrying(true);
     try {
       await api.requestEvaluation(sessionId);
+      setStartError(null);
       await load();
     } catch (err) {
-      setError({ message: err instanceof Error ? err.message : "Could not restart the evaluation.", notFound: false });
+      const message = err instanceof Error ? err.message : "Could not restart the evaluation.";
+      if (data?.session.status === "completed") setStartError(message);
+      else setError({ message, notFound: false });
     } finally {
       setRetrying(false);
     }
@@ -270,6 +286,24 @@ export function ReportView({ sessionId }: { sessionId: string }) {
           </Link>
         }
       />
+    );
+  }
+
+  if (session.status === "completed" && startError) {
+    return (
+      <div className="mx-auto max-w-xl py-10">
+        <Alert tone="error" title="The evaluation could not be started">
+          <p>{startError}</p>
+          <p className="mt-2">
+            Nothing was lost: your answers are saved. The page keeps trying on its own, or you can try again now.
+          </p>
+        </Alert>
+        <div className="mt-5">
+          <Button onClick={retryEvaluation} disabled={retrying}>
+            {retrying ? "Trying…" : "Try the evaluation again"}
+          </Button>
+        </div>
+      </div>
     );
   }
 
