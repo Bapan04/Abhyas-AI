@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: var(--font-source-serif), Georgia, "Times New Roman", serif;
+
+  /* Forest: the one interactive colour. 600 and darker pass WCAG AA with white text. */
+  --color-brand-50: #e9f0e6;
+  --color-brand-100: #d7e4d6;
+  --color-brand-200: #b9cfbb;
+  --color-brand-300: #8fb096;
+  --color-brand-400: #5c8a6b;
+  --color-brand-500: #2f6a4e;
+  --color-brand-600: #1f4d3a;
+  --color-brand-700: #173d2e;
+  --color-brand-800: #112e23;
+
+  /* Ink: green-tinted neutrals for text, borders and the cream page. */
+  --color-ink-50: #f4f1e8;
+  --color-ink-100: #ebe8dc;
+  --color-ink-200: #dcdccb;
+  --color-ink-300: #c5c8b6;
+  --color-ink-400: #8d968a;
+  --color-ink-500: #5f6c63;
+  --color-ink-600: #4b5a51;
+  --color-ink-700: #33453b;
+  --color-ink-800: #24352b;
+  --color-ink-900: #1b2a22;
+
+  /* Cards, inputs and the header sit slightly lighter than the page. */
+  --color-surface: #fbfaf5;
+  /* Saffron belongs to the logo and wordmark only. */
+  --color-saffron: #c2410c;
+
+  --animate-listening: listening 1.6s ease-out infinite;
+  --animate-speaking: speaking 1s ease-in-out infinite;
+
+  @keyframes listening {
+    0% { box-shadow: 0 0 0 0 rgb(225 29 72 / 0.45); }
+    100% { box-shadow: 0 0 0 22px rgb(225 29 72 / 0); }
+  }
+  @keyframes speaking {
+    0%, 100% { transform: scaleY(0.35); }
+    50% { transform: scaleY(1); }
+  }
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background: var(--color-ink-50);
+  color: var(--color-ink-900);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Page and section headings are set in the serif; everything else stays sans. */
+h1,
+h2 {
+  font-family: var(--font-serif);
+  letter-spacing: -0.01em;
+}
+
+/* One consistent, clearly visible keyboard focus ring. */
+:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: white;
+  }
+}
