@@ -5,8 +5,11 @@ import { parseId, type SessionParams } from "@/server/http/params";
 import { enforceRateLimit } from "@/server/http/rateLimit";
 import { requestEvaluation } from "@/server/services/evaluationService";
 
-/** Evaluation can take a while on a long interview. */
-export const maxDuration = 300;
+// No per-route `maxDuration` here, on purpose. Vercel packages routes with a
+// different function setting as a separate function, and each function has its
+// own filesystem. With the SQLite file on local disk, this route then could not
+// see the session the other routes had saved, and the report never started.
+// Every API route must keep the same function settings.
 
 /**
  * Start (or resume) the evaluation. Responds immediately with 202 and does

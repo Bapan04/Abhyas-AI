@@ -8,8 +8,6 @@ import { enforceRateLimit } from "@/server/http/rateLimit";
 import { SpeechProviderError, synthesizeSpeech } from "@/server/providers/speech/openaiSpeech";
 import { requireOwnedSession } from "@/server/services/sessionService";
 
-export const maxDuration = 60;
-
 /**
  * Text-to-speech proxy for the interviewer voice. Returns MP3 audio. The
  * client falls back to the browser's speech synthesis if this fails.

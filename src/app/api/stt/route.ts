@@ -9,8 +9,6 @@ import { enforceRateLimit } from "@/server/http/rateLimit";
 import { SpeechProviderError, transcribeAudio } from "@/server/providers/speech/openaiSpeech";
 import { requireOwnedSession } from "@/server/services/sessionService";
 
-export const maxDuration = 60;
-
 const EXTENSION_BY_TYPE: Record<string, string> = {
   "audio/webm": "webm",
   "audio/ogg": "ogg",
