@@ -448,6 +448,7 @@ OpenAI-compatible (JSON mode + zod validation), and the heuristic fallback.
 | Mic permission denied / no device / mic busy | Specific guidance per error + typed-answer fallback |
 | Server STT fails | One retry → fall back to live browser transcript → keep audio for manual retry → type instead |
 | Server TTS fails or is slow | Abort after timeout → browser `speechSynthesis` → silent mode |
+| The request to start the evaluation fails | Report page shows the reason with a retry button and asks again every 10 seconds; answers stay saved |
 | Browser speech engine ends without speaking, errors, or never starts | Retry once with the browser's default voice → tell the candidate the question could not be read aloud; question stays on screen |
 | Partial transcript (recognition stops early) | Finalised segments are accumulated; recognition auto-restarts; recorder uses 1s chunks |
 | LLM timeout / 429 / 5xx | Per-call timeout + bounded retries with backoff and jitter |

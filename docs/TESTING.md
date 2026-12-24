@@ -116,6 +116,22 @@ In a foreground tab the engine reported `start` after about 50 ms and `end`
 after 1.4 to 2 seconds for a one-word test, and the status showed Speaking for
 the length of the question.
 
+### 3.7 Evaluation never starts on the deployed site
+
+Reported on the Vercel deployment: the report page stayed on "Evaluating your
+answers… 0 of 2 answers evaluated". Cause: the evaluate route declared its own
+`maxDuration`, so Vercel packaged it as a separate function with its own
+`/tmp`, where the SQLite file did not contain the interview. The request to
+start the evaluation failed with "not found", and the page ignored that
+failure and kept polling.
+
+Two changes: the per-route setting was removed so every API route shares one
+function, and the report page now reports a failed start. Checked locally by
+forcing the start request to return 404: the page showed "The evaluation could
+not be started" with a retry button, asked again on its own after 10 seconds,
+and once the request was allowed through it showed the finished report. The
+fix has not been verified on Vercel itself from this machine.
+
 ## 4. Honest evaluation
 
 From the run in section 2 (heuristic evaluator):

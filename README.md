@@ -229,6 +229,19 @@ docker run -p 3000:3000 -v abhyas-data:/app/data --env-file .env.local abhyas-ai
 
 The microphone only works on HTTPS or `localhost`, so the demo URL must be HTTPS.
 
+### Running on Vercel
+
+The app runs on Vercel with `DATABASE_PATH=/tmp/interview.db`, with two limits
+that come from storing data in a local file:
+
+- Vercel gives each function its own `/tmp`, and packages routes that have a
+  different function setting (such as `maxDuration`) as separate functions. All
+  API routes here therefore share the same settings, so they share one file.
+- `/tmp` is emptied when the function instance stops, so interviews and
+  reports are not kept between instances. Durable storage on Vercel needs a
+  hosted database behind the repository layer; a host with a disk needs no
+  change.
+
 The heading typeface (Source Serif 4) is downloaded from Google Fonts once, at
 build time, and then served from the app itself, so the build step needs
 internet access but visitors make no request to Google.
