@@ -16,7 +16,16 @@ const speechChoice = () =>
   z.preprocess(emptyToUndefined, z.enum(["auto", "browser", "openai"]).default("auto"));
 
 const envSchema = z.object({
-  DATABASE_PATH: optionalString.transform((v) => v ?? "./data/interview.db"),
+  // Hosted Postgres (Supabase, Neon, ...). When unset, an embedded Postgres
+  // stored in the DATABASE_PATH folder is used instead.
+  DATABASE_URL: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().regex(/^postgres(ql)?:\/\//i).optional(),
+  ),
+  // Optional PEM certificate of the database provider's CA, to verify the server.
+  DATABASE_CA_CERT: optionalString,
+  DATABASE_POOL_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(10).default(3)),
+  DATABASE_PATH: optionalString.transform((v) => v ?? "./data/pg"),
 
   LLM_PROVIDER: z.preprocess(
     emptyToUndefined,

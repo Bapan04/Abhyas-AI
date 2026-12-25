@@ -5,6 +5,11 @@
  * Conventions: ids are UUID text, timestamps are ISO-8601 UTC text, JSON
  * columns hold arrays/objects serialised by the repository, and every
  * status-like column has a CHECK constraint.
+ *
+ * Row level security is switched on for every table and no policy is added.
+ * The app connects as the table owner, which is not subject to it. Hosted
+ * Postgres services such as Supabase also publish tables through an HTTP API
+ * for browser clients; with no policy, that API can read and write nothing.
  */
 export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
   {
@@ -80,7 +85,7 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
         answer_id         TEXT NOT NULL UNIQUE REFERENCES answers(id) ON DELETE CASCADE,
         status            TEXT NOT NULL CHECK (status IN ('evaluated','not_evaluable','failed')),
         -- 0-100. NULL unless status = 'evaluated': no number without a basis.
-        score             REAL CHECK (score IS NULL OR (score >= 0 AND score <= 100)),
+        score             DOUBLE PRECISION CHECK (score IS NULL OR (score >= 0 AND score <= 100)),
         criterion_scores  TEXT,
         confidence        TEXT CHECK (confidence IN ('high','medium','low')),
         feedback          TEXT,
@@ -98,7 +103,7 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
 
       CREATE TABLE session_reports (
         session_id          TEXT PRIMARY KEY REFERENCES interview_sessions(id) ON DELETE CASCADE,
-        overall_score       REAL CHECK (overall_score IS NULL OR (overall_score >= 0 AND overall_score <= 100)),
+        overall_score       DOUBLE PRECISION CHECK (overall_score IS NULL OR (overall_score >= 0 AND overall_score <= 100)),
         confidence          TEXT NOT NULL CHECK (confidence IN ('high','medium','low')),
         summary             TEXT NOT NULL,
         summary_source      TEXT NOT NULL CHECK (summary_source IN ('llm','derived')),
@@ -116,6 +121,12 @@ export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
         created_at          TEXT NOT NULL,
         updated_at          TEXT NOT NULL
       );
+
+      ALTER TABLE interview_sessions ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE session_questions  ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE answers            ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE answer_evaluations ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE session_reports    ENABLE ROW LEVEL SECURITY;
     `,
   },
 ];

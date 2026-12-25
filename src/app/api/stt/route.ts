@@ -37,7 +37,7 @@ export const POST = route(async (request) => {
 
   const sessionId = parseId(String(form.get("sessionId") ?? ""));
   const candidateId = await getCandidateId();
-  const session = requireOwnedSession(candidateId, sessionId);
+  const session = await requireOwnedSession(candidateId, sessionId);
   if (session.status !== "in_progress") {
     throw new AppError(409, "session_ended", "This interview is not in progress.");
   }

@@ -11,6 +11,6 @@ import { saveAnswer } from "@/server/services/sessionService";
 export const PUT = route(async (request, { params }: QuestionParams) => {
   const { id, questionId } = await params;
   const input = saveAnswerSchema.parse(await readJson(request));
-  const session = saveAnswer(await getCandidateId(), parseId(id), parseId(questionId, "Question"), input);
+  const session = await saveAnswer(await getCandidateId(), parseId(id), parseId(questionId, "Question"), input);
   return json({ session });
 });

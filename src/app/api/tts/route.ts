@@ -18,7 +18,7 @@ export const POST = route(async (request) => {
   }
 
   const { sessionId, text } = ttsSchema.parse(await readJson(request));
-  const session = requireOwnedSession(await getCandidateId(), sessionId);
+  const session = await requireOwnedSession(await getCandidateId(), sessionId);
   enforceRateLimit("tts", session.candidateId, 120, 10 * 60_000);
 
   try {

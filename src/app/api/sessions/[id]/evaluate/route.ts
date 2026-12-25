@@ -7,9 +7,9 @@ import { requestEvaluation } from "@/server/services/evaluationService";
 
 // No per-route `maxDuration` here, on purpose. Vercel packages routes with a
 // different function setting as a separate function, and each function has its
-// own filesystem. With the SQLite file on local disk, this route then could not
-// see the session the other routes had saved, and the report never started.
-// Every API route must keep the same function settings.
+// own filesystem. When the embedded database is in use (no DATABASE_URL), this
+// route then could not see the session the other routes had saved, and the
+// report never started. Every API route keeps the same function settings.
 
 /**
  * Start (or resume) the evaluation. Responds immediately with 202 and does
@@ -21,7 +21,7 @@ export const POST = route(async (_request, { params }: SessionParams) => {
   const candidateId = await getCandidateId();
   enforceRateLimit("evaluate", candidateId ?? "anonymous", 30, 10 * 60_000);
 
-  const { outcome, run } = requestEvaluation(candidateId, id);
+  const { outcome, run } = await requestEvaluation(candidateId, id);
   if (run) after(run);
   return json({ outcome }, { status: outcome === "already_done" ? 200 : 202 });
 });

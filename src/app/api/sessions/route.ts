@@ -6,7 +6,7 @@ import { createSession, listSessions } from "@/server/services/sessionService";
 
 /** List this candidate's interviews, newest first. */
 export const GET = route(async () => {
-  return json({ sessions: listSessions(await getCandidateId()) });
+  return json({ sessions: await listSessions(await getCandidateId()) });
 });
 
 /** Create an interview: selects questions and stores them in order. */

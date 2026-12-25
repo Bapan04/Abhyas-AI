@@ -10,8 +10,16 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  // Native module: must be required at runtime, not bundled.
-  serverExternalPackages: ["better-sqlite3"],
+  // Database drivers are loaded from node_modules at runtime, not bundled.
+  serverExternalPackages: ["pg", "@electric-sql/pglite"],
+  // The embedded Postgres reads its engine files from disk; make sure they
+  // are copied into the standalone output.
+  outputFileTracingIncludes: {
+    "/api/**": [
+      "./node_modules/@electric-sql/pglite/dist/*.wasm",
+      "./node_modules/@electric-sql/pglite/dist/*.data",
+    ],
+  },
   poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

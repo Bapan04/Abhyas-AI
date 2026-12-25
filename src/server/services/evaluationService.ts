@@ -177,7 +177,7 @@ export function buildDerivedSummary(input: {
 }
 
 async function buildReport(session: SessionRecord, evaluator: AnswerEvaluator): Promise<void> {
-  const questions = repo.listQuestions(session.id);
+  const questions = await repo.listQuestions(session.id);
   const answered = questions.filter((q) => q.status === "answered");
   const evaluated = answered.filter((q) => q.evaluation?.status === "evaluated");
   const notEvaluable = answered.filter((q) => q.evaluation?.status === "not_evaluable");
@@ -241,7 +241,7 @@ async function buildReport(session: SessionRecord, evaluator: AnswerEvaluator): 
     }
   }
 
-  repo.upsertReport(session.id, {
+  await repo.upsertReport(session.id, {
     overallScore,
     confidence,
     summary: summary.summary,
@@ -267,38 +267,44 @@ async function buildReport(session: SessionRecord, evaluator: AnswerEvaluator): 
  * report. Expects the caller to hold the evaluation claim.
  */
 export async function runEvaluation(sessionId: string, evaluator: AnswerEvaluator = getEvaluator()): Promise<void> {
-  const session = repo.findSessionById(sessionId);
+  const session = await repo.findSessionById(sessionId);
   if (!session) return;
 
   try {
-    const outstanding = repo
-      .listQuestions(sessionId)
+    const outstanding = (await repo.listQuestions(sessionId))
       .filter((q) => q.status === "answered" && q.answer)
       // Finished results are kept; only missing or failed ones are (re)done.
       .filter((q) => !q.evaluation || q.evaluation.status === "failed");
 
     await mapWithConcurrency(outstanding, EVALUATION_CONCURRENCY, async (question) => {
       const result = await evaluateQuestion(question, evaluator);
-      repo.upsertEvaluation(question.answer!.id, result);
-      repo.touchEvaluationLock(sessionId);
+      await repo.upsertEvaluation(question.answer!.id, result);
+      await repo.touchEvaluationLock(sessionId);
     });
 
     await buildReport(session, evaluator);
 
-    const after = repo.listQuestions(sessionId).filter((q) => q.status === "answered");
+    const after = (await repo.listQuestions(sessionId)).filter((q) => q.status === "answered");
     const allFailed = after.length > 0 && after.every((q) => q.evaluation?.status === "failed");
     if (allFailed) {
       const reason = after[0]?.evaluation?.error ?? "The evaluation service is unavailable.";
-      repo.finishEvaluation(sessionId, { ok: false, error: `${reason} Your answers are saved; try again shortly.` });
+      await repo.finishEvaluation(sessionId, {
+        ok: false,
+        error: `${reason} Your answers are saved; try again shortly.`,
+      });
     } else {
-      repo.finishEvaluation(sessionId, { ok: true });
+      await repo.finishEvaluation(sessionId, { ok: true });
     }
   } catch (error) {
     console.error(`[evaluation] run for session ${sessionId} crashed:`, error);
-    repo.finishEvaluation(sessionId, {
-      ok: false,
-      error: "The evaluation stopped unexpectedly. Your answers are saved; try again.",
-    });
+    // If the database itself is the problem this also fails; the claim then
+    // expires on its own and the next request can run the evaluation again.
+    await repo
+      .finishEvaluation(sessionId, {
+        ok: false,
+        error: "The evaluation stopped unexpectedly. Your answers are saved; try again.",
+      })
+      .catch((finishError) => console.error(`[evaluation] could not record the failure:`, finishError));
   }
 }
 
@@ -308,21 +314,21 @@ export type EvaluationRequestOutcome = "started" | "already_running" | "already_
  * Entry point for `POST /evaluate`. Claims the run atomically; if this call
  * wins, `run` is handed back for the caller to execute after responding.
  */
-export function requestEvaluation(
+export async function requestEvaluation(
   candidateId: string | null,
   sessionId: string,
-): { outcome: EvaluationRequestOutcome; run: (() => Promise<void>) | null } {
-  const session = requireOwnedSession(candidateId, sessionId);
+): Promise<{ outcome: EvaluationRequestOutcome; run: (() => Promise<void>) | null }> {
+  const session = await requireOwnedSession(candidateId, sessionId);
   if (session.status === "created" || session.status === "in_progress") {
     throw conflict("End the interview before requesting the evaluation.", "session_not_ended");
   }
 
   // A finished report can be re-run only to retry answers that failed.
-  const report = session.status === "evaluated" ? repo.findReport(sessionId) : null;
+  const report = session.status === "evaluated" ? await repo.findReport(sessionId) : null;
   const hasFailures = (report?.failedCount ?? 0) > 0;
   if (session.status === "evaluated" && !hasFailures) return { outcome: "already_done", run: null };
 
-  const claimed = repo.claimEvaluation(sessionId, { allowRerun: hasFailures });
+  const claimed = await repo.claimEvaluation(sessionId, { allowRerun: hasFailures });
   if (!claimed) return { outcome: "already_running", run: null };
   return { outcome: "started", run: () => runEvaluation(sessionId) };
 }
@@ -344,11 +350,15 @@ function toEvaluationDTO(evaluation: EvaluationRecord | null): AnswerEvaluationD
   };
 }
 
-export function getReport(candidateId: string | null, sessionId: string): ReportDTO {
-  const session = requireOwnedSession(candidateId, sessionId);
-  const questions = repo.listQuestions(sessionId);
+export async function getReport(candidateId: string | null, sessionId: string): Promise<ReportDTO> {
+  // Read side by side: this endpoint is polled while the evaluation runs.
+  const [session, questions, storedReport] = await Promise.all([
+    requireOwnedSession(candidateId, sessionId),
+    repo.listQuestions(sessionId),
+    repo.findReport(sessionId),
+  ]);
   const answered = questions.filter((q) => q.status === "answered");
-  const record = session.status === "evaluated" || session.status === "evaluation_failed" ? repo.findReport(sessionId) : null;
+  const record = session.status === "evaluated" || session.status === "evaluation_failed" ? storedReport : null;
 
   // While a run is in flight, per-answer detail is withheld until the report is assembled.
   const showEvaluations = session.status === "evaluated" || session.status === "evaluation_failed";

@@ -80,18 +80,23 @@ export function toSessionDTO(session: SessionRecord, questions: QuestionRecord[]
  * Loads a session only if it belongs to this candidate. A session owned by
  * someone else is reported as "not found" so its existence is not revealed.
  */
-export function requireOwnedSession(candidateId: string | null, sessionId: string): SessionRecord {
-  const session = repo.findSessionById(sessionId);
+function assertOwned(session: SessionRecord | null, candidateId: string | null): SessionRecord {
   if (!session || !candidateId || session.candidateId !== candidateId) {
     throw notFound("Session");
   }
   return session;
 }
 
-function loadDTO(sessionId: string): SessionDTO {
-  const session = repo.findSessionById(sessionId);
+export async function requireOwnedSession(candidateId: string | null, sessionId: string): Promise<SessionRecord> {
+  return assertOwned(await repo.findSessionById(sessionId), candidateId);
+}
+
+/** The session and its questions, read side by side to save a round trip. */
+async function loadDTO(sessionId: string, candidateId?: string | null): Promise<SessionDTO> {
+  const [session, questions] = await Promise.all([repo.findSessionById(sessionId), repo.listQuestions(sessionId)]);
   if (!session) throw notFound("Session");
-  return toSessionDTO(session, repo.listQuestions(sessionId));
+  if (candidateId !== undefined) assertOwned(session, candidateId);
+  return toSessionDTO(session, questions);
 }
 
 // ---- Use cases -------------------------------------------------------------
@@ -102,10 +107,10 @@ export async function createSession(
   provider: QuestionProvider = getQuestionProvider(),
 ): Promise<{ session: SessionDTO; created: boolean }> {
   // Idempotency: a retried create with the same key returns the first result.
-  const existing = repo.findSessionByClientRequestId(input.clientRequestId);
+  const existing = await repo.findSessionByClientRequestId(input.clientRequestId);
   if (existing) {
     if (existing.candidateId !== candidateId) throw conflict("This request id has already been used.");
-    return { session: loadDTO(existing.id), created: false };
+    return { session: await loadDTO(existing.id), created: false };
   }
 
   const catalog = await provider.getCatalog();
@@ -126,7 +131,7 @@ export async function createSession(
   }
 
   try {
-    const sessionId = repo.insertSessionWithQuestions({
+    const sessionId = await repo.insertSessionWithQuestions({
       candidateId,
       clientRequestId: input.clientRequestId,
       role: role?.label ?? null,
@@ -144,18 +149,18 @@ export async function createSession(
         expectedPoints: q.expectedPoints,
       })),
     });
-    return { session: loadDTO(sessionId), created: true };
+    return { session: await loadDTO(sessionId), created: true };
   } catch (error) {
     // Two identical requests raced: the unique key rejected the second one.
-    const raced = repo.findSessionByClientRequestId(input.clientRequestId);
-    if (raced && raced.candidateId === candidateId) return { session: loadDTO(raced.id), created: false };
+    const raced = await repo.findSessionByClientRequestId(input.clientRequestId);
+    if (raced && raced.candidateId === candidateId) return { session: await loadDTO(raced.id), created: false };
     throw error;
   }
 }
 
-export function listSessions(candidateId: string | null): SessionListItemDTO[] {
+export async function listSessions(candidateId: string | null): Promise<SessionListItemDTO[]> {
   if (!candidateId) return [];
-  return repo.listSessionsForCandidate(candidateId).map(({ session, answered, overallScore }) => ({
+  return (await repo.listSessionsForCandidate(candidateId)).map(({ session, answered, overallScore }) => ({
     id: session.id,
     role: session.role,
     topics: session.topics,
@@ -169,31 +174,25 @@ export function listSessions(candidateId: string | null): SessionListItemDTO[] {
   }));
 }
 
-export function getSession(candidateId: string | null, sessionId: string): SessionDTO {
-  requireOwnedSession(candidateId, sessionId);
-  return loadDTO(sessionId);
+export async function getSession(candidateId: string | null, sessionId: string): Promise<SessionDTO> {
+  return loadDTO(sessionId, candidateId);
 }
 
-export function startSession(candidateId: string | null, sessionId: string): SessionDTO {
-  const session = requireOwnedSession(candidateId, sessionId);
+export async function startSession(candidateId: string | null, sessionId: string): Promise<SessionDTO> {
+  const session = await requireOwnedSession(candidateId, sessionId);
   if (session.status === "created") {
-    repo.transitionSession(sessionId, ["created"], "in_progress", { startedAt: new Date().toISOString() });
+    await repo.transitionSession(sessionId, ["created"], "in_progress", { startedAt: new Date().toISOString() });
   } else if (session.status !== "in_progress") {
     throw conflict("This interview has already ended.", "session_ended");
   }
-  const first = repo.listQuestions(sessionId).find((q) => q.status === "pending");
-  if (first) repo.markQuestionAsked(first.id);
+  await repo.markNextQuestionAsked(sessionId);
   return loadDTO(sessionId);
 }
 
 /** Closes the session once no question is pending. Safe to call repeatedly. */
-function completeIfFinished(sessionId: string): void {
-  if (repo.countPendingQuestions(sessionId) > 0) {
-    const next = repo.listQuestions(sessionId).find((q) => q.status === "pending");
-    if (next) repo.markQuestionAsked(next.id);
-    return;
-  }
-  repo.transitionSession(sessionId, ["in_progress"], "completed", {
+async function completeIfFinished(sessionId: string): Promise<void> {
+  if (await repo.markNextQuestionAsked(sessionId)) return;
+  await repo.transitionSession(sessionId, ["in_progress"], "completed", {
     endedAt: new Date().toISOString(),
     endReason: "finished",
   });
@@ -208,14 +207,16 @@ function requireActiveSession(session: SessionRecord): void {
   }
 }
 
-export function saveAnswer(
+export async function saveAnswer(
   candidateId: string | null,
   sessionId: string,
   questionId: string,
   input: SaveAnswerInput,
-): SessionDTO {
-  const session = requireOwnedSession(candidateId, sessionId);
-  const question = repo.findQuestion(sessionId, questionId);
+): Promise<SessionDTO> {
+  const [session, question] = await Promise.all([
+    requireOwnedSession(candidateId, sessionId),
+    repo.findQuestion(sessionId, questionId),
+  ]);
   if (!question) throw notFound("Question");
 
   // A retry of a save that already landed (and may have closed the session)
@@ -223,38 +224,44 @@ export function saveAnswer(
   const alreadySaved = question.status === "answered" && question.answer?.transcript === input.transcript;
   if (!alreadySaved) {
     requireActiveSession(session);
-    repo.upsertAnswer({
+    await repo.upsertAnswer({
       questionId,
       transcript: input.transcript,
       source: input.source,
       edited: input.edited,
       durationMs: input.durationMs ?? null,
     });
-    completeIfFinished(sessionId);
+    await completeIfFinished(sessionId);
   }
   return loadDTO(sessionId);
 }
 
-export function skipQuestion(candidateId: string | null, sessionId: string, questionId: string): SessionDTO {
-  const session = requireOwnedSession(candidateId, sessionId);
-  const question = repo.findQuestion(sessionId, questionId);
+export async function skipQuestion(
+  candidateId: string | null,
+  sessionId: string,
+  questionId: string,
+): Promise<SessionDTO> {
+  const [session, question] = await Promise.all([
+    requireOwnedSession(candidateId, sessionId),
+    repo.findQuestion(sessionId, questionId),
+  ]);
   if (!question) throw notFound("Question");
 
   if (question.status === "pending") {
     requireActiveSession(session);
-    repo.markQuestionSkipped(questionId);
-    completeIfFinished(sessionId);
+    await repo.markQuestionSkipped(questionId);
+    await completeIfFinished(sessionId);
   } else if (question.status === "answered") {
     throw conflict("This question has already been answered.", "already_answered");
   }
   return loadDTO(sessionId);
 }
 
-export function endSession(candidateId: string | null, sessionId: string): SessionDTO {
-  const session = requireOwnedSession(candidateId, sessionId);
+export async function endSession(candidateId: string | null, sessionId: string): Promise<SessionDTO> {
+  const session = await requireOwnedSession(candidateId, sessionId);
   if (session.status === "created" || session.status === "in_progress") {
-    const pending = repo.countPendingQuestions(sessionId);
-    repo.transitionSession(sessionId, ["created", "in_progress"], "completed", {
+    const pending = await repo.countPendingQuestions(sessionId);
+    await repo.transitionSession(sessionId, ["created", "in_progress"], "completed", {
       endedAt: new Date().toISOString(),
       endReason: pending > 0 ? "ended_early" : "finished",
     });

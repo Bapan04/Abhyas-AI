@@ -6,5 +6,5 @@ import { getSession } from "@/server/services/sessionService";
 /** One interview with its ordered questions, saved answers and progress. */
 export const GET = route(async (_request, { params }: SessionParams) => {
   const id = parseId((await params).id);
-  return json({ session: getSession(await getCandidateId(), id) });
+  return json({ session: await getSession(await getCandidateId(), id) });
 });
