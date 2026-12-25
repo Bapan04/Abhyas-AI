@@ -1,12 +1,12 @@
 # Testing evidence
 
-Run on 24 December 2026, Windows 11, Node 24.18, Chromium-based browser pane.
+Run on 24 and 25 December 2026, Windows 11, Node 24.18, Chromium-based browser pane.
 All candidate data used is synthetic.
 
 ## 1. Automated tests
 
-`npm test` runs 78 tests in 7 files against an in-memory SQLite database with
-no network access.
+`npm test` runs 94 tests in 9 files against an in-memory Postgres (PGlite) with
+no network access. One file goes through the `pg` driver over a local socket.
 
 | File | Covers |
 |---|---|
@@ -16,7 +16,9 @@ no network access.
 | `tests/sessionService.test.ts` | Create idempotency, state machine, answer upsert and revision, skip, end, ownership |
 | `tests/logging.test.ts` | Log lines are single-line and never contain an upstream response body |
 | `tests/browserSpeech.test.ts` | Question voice against a fake speech engine: installed voice preferred over a network voice, late voice list, an engine that ends without speaking (retry, then reported as unavailable, never as finished), an engine that never starts, cancel and the gap before the next speak |
-| `tests/evaluationService.test.ts` | Happy path, honesty cases, provider outage and recovery, partial failure, single claim under concurrency, stale lock, database constraints |
+| `tests/evaluationService.test.ts` | Happy path, honesty cases, provider outage and recovery, partial failure, single claim under concurrent requests, stale lock, database constraints, session and questions created together or not at all, row level security on every table |
+| `tests/databaseUrl.test.ts` | Reading `DATABASE_URL`: encoded passwords, defaults, options in the address ignored, the dashboard's password placeholder rejected, errors never repeat the address |
+| `tests/postgresDriver.test.ts` | The same services through the `pg` driver against a local Postgres server, with a pool of one connection: schema creation, a whole interview and report, numbers returned as numbers, one winner among simultaneous evaluation requests, recovery after every connection was dropped |
 
 `npm run typecheck` and `npm run build` pass.
 
@@ -132,6 +134,30 @@ not be started" with a retry button, asked again on its own after 10 seconds,
 and once the request was allowed through it showed the finished report. The
 fix has not been verified on Vercel itself from this machine.
 
+### 3.8 Data not kept on a serverless host
+
+The same deployment kept its data in a local file, which Vercel neither shares
+between function instances nor keeps. The storage was moved to Postgres with a
+hosted database selected by `DATABASE_URL`.
+
+Checked on the production build (`.next/standalone`), driven over HTTP:
+
+| Check | Hosted mode (`pg` driver to a local Postgres server) | Embedded mode |
+|---|---|---|
+| `/api/health` | `"database":"postgres"` | `"database":"embedded"` |
+| Create, start, answer, skip, answer | Completed, 2 answered and 1 skipped | Same |
+| Evaluate | 202 `started`, then `evaluated` with a numeric score | Same |
+| Stop the app and start it again | Report and interview list still there | Same |
+| Same report without the cookie | 404 | 404 |
+
+A full interview was also run in the browser on the dev server (embedded
+mode): typed answer, skip, page refresh mid-interview ("1 answered, 1 skipped,
+3 to go"), end early, report shown, no console or server errors.
+
+Not covered: a real Supabase project. The hosted path was exercised with the
+real `pg` driver, but against a local Postgres server without TLS, a pooler
+or network latency.
+
 ## 4. Honest evaluation
 
 From the run in section 2 (heuristic evaluator):
@@ -176,6 +202,9 @@ checked once keys and a microphone are available:
   itself was not listened to, and this was checked only in the desktop app's
   built-in Chromium browser on Windows, not in Chrome, Edge, Firefox or Safari.
   The server TTS route was not called.
+- **A real hosted database.** No Supabase (or other hosted Postgres) project
+  was available from the development machine, so TLS to the provider, its
+  transaction pooler and the optional CA certificate check are untested.
 - **The Docker image.** Docker is not installed on the development machine, so
   the Dockerfile has not been built.
 - **Firefox and Safari.**

@@ -27,7 +27,7 @@ the test evidence in [docs/TESTING.md](docs/TESTING.md).
 | Per-answer scores on accuracy, depth, clarity, relevance, communication | `src/shared/rubric.ts`, `src/server/services/evaluationService.ts` |
 | Report with transcripts, feedback, overall score, strengths, improvements, criteria explained | `/report/:id` |
 | "Say so" when an answer cannot be evaluated reliably | Answers are `evaluated`, `not_evaluable` or `failed`; only the first kind has a score |
-| Persistence of sessions, order, transcripts, evaluations, timestamps | SQLite, five tables |
+| Persistence of sessions, order, transcripts, evaluations, timestamps | Postgres, five tables |
 
 ## Quick start
 
@@ -46,7 +46,7 @@ are scored by a clearly labelled keyword estimate instead of an AI model.
 Other commands:
 
 ```bash
-npm test            # 78 unit and service tests (in-memory SQLite, no network)
+npm test            # 94 unit and service tests (in-memory Postgres, no network)
 npm run typecheck
 npm run build && npm start
 npm run dev:mock-ai # app on :3211 against a local test double for the AI APIs
@@ -60,7 +60,10 @@ no `NEXT_PUBLIC_` variable, so nothing here reaches the browser bundle.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_PATH` | `./data/interview.db` | SQLite file. Mount a persistent disk here in production |
+| `DATABASE_URL` | unset | Connection string of a hosted Postgres (Supabase, Neon, Railway). Required on serverless hosts such as Vercel |
+| `DATABASE_PATH` | `./data/pg` | Used only when `DATABASE_URL` is unset: folder for the Postgres that runs inside the app |
+| `DATABASE_CA_CERT` | unset | Optional CA certificate (PEM) of the database provider, to verify the server |
+| `DATABASE_POOL_MAX` | `3` | Database connections kept per server instance |
 | `LLM_PROVIDER` | `auto` | `auto`, `anthropic`, `openai` or `heuristic` |
 | `ANTHROPIC_API_KEY` | unset | Enables Claude for evaluation |
 | `ANTHROPIC_MODEL` | `claude-opus-5-6` | Evaluation model |
@@ -95,7 +98,7 @@ Services (src/server/services)           session state machine, evaluation run
         ▼
 Repositories (src/server/repositories)   the only SQL in the codebase
         ▼
-SQLite (better-sqlite3, WAL)
+Postgres                                 hosted (pg driver) or embedded (PGlite)
 
 Provider adapters (src/server/providers)
   questions/  QuestionProvider  → MockQuestionProvider
@@ -155,7 +158,7 @@ client retry after a timeout.
 
 ## Database schema
 
-SQLite, created by `src/server/db/migrations.ts`.
+Postgres, created by `src/server/db/migrations.ts` on first start.
 
 | Table | Holds | Notes |
 |---|---|---|
@@ -166,9 +169,25 @@ SQLite, created by `src/server/db/migrations.ts`.
 | `session_reports` | Overall score, confidence, summary, strengths, improvements, counts | One per session |
 
 Every table has created/updated timestamps and foreign keys with cascade.
-SQLite was chosen because the brief asks for a reliable core flow in 8 to 12
-hours: no service to run, transactions for the atomic steps, and a repository
-layer that would move to Postgres without touching services.
+
+The same Postgres SQL runs in two ways, chosen by one variable:
+
+- **`DATABASE_URL` set:** a hosted Postgres reached with the `pg` driver.
+  Every server instance sees the same data, which a serverless host needs.
+- **`DATABASE_URL` unset:** Postgres embedded in the app process (PGlite),
+  stored in a local folder. A reviewer can run the project with nothing to
+  install, and the tests use the same engine in memory.
+
+The first version used SQLite. It was replaced after the Vercel deployment
+showed that a local file is neither shared between functions nor kept (see
+`docs/TESTING.md`, section 3.7). Only the database client and the repository
+changed; the rules in the services did not.
+
+Each write is a single statement (the session with its questions, the answer
+with its question status), so each is atomic without holding a connection
+across round trips. Row level security is enabled on every table with no
+policy, so a hosted provider's public HTTP API cannot read them; the app
+connects as the table owner.
 
 ## Evaluation
 
@@ -218,9 +237,12 @@ Honesty rules:
 
 ## Deployment
 
-The app needs a Node server with a persistent disk for the SQLite file
-(Render, Railway, Fly.io, or any VPS). A serverless host without a writable
-disk would need the repository layer pointed at a hosted database first.
+Two supported setups:
+
+- **Serverless (Vercel) with a hosted Postgres:** set `DATABASE_URL`.
+- **A Node server or container with a disk** (Railway, Render, Fly.io, a VPS):
+  either set `DATABASE_URL`, or leave it unset and mount a volume at
+  `DATABASE_PATH` for the embedded database.
 
 ```bash
 docker build -t abhyas-ai .
@@ -229,18 +251,30 @@ docker run -p 3000:3000 -v abhyas-data:/app/data --env-file .env.local abhyas-ai
 
 The microphone only works on HTTPS or `localhost`, so the demo URL must be HTTPS.
 
-### Running on Vercel
+### Vercel with Supabase
 
-The app runs on Vercel with `DATABASE_PATH=/tmp/interview.db`, with two limits
-that come from storing data in a local file:
+1. Create a Supabase project. Choose a region close to the Vercel function
+   region (Vercel: Settings, Functions), because every request makes several
+   database round trips.
+2. In Supabase press **Connect**, choose **Transaction pooler**, and copy the
+   string (port 6543). Replace the password placeholder with the database
+   password. Supabase recommends this pooler for serverless functions; its
+   direct connection is IPv6 only on the free plan.
+3. In Vercel add `DATABASE_URL` with that string, then redeploy. The tables are
+   created on the first request.
+4. Open `/api/health`: it answers `"database":"postgres"` when the hosted
+   database is in use, and `"embedded"` when the variable was not picked up.
 
-- Vercel gives each function its own `/tmp`, and packages routes that have a
-  different function setting (such as `maxDuration`) as separate functions. All
-  API routes here therefore share the same settings, so they share one file.
-- `/tmp` is emptied when the function instance stops, so interviews and
-  reports are not kept between instances. Durable storage on Vercel needs a
-  hosted database behind the repository layer; a host with a disk needs no
-  change.
+Notes:
+
+- The connection is always encrypted. Supabase signs its certificate with its
+  own CA, so the server's identity is verified only when that certificate is
+  supplied in `DATABASE_CA_CERT`. That option has not been tried against
+  Supabase.
+- Without `DATABASE_URL` the app falls back to the embedded database. On
+  Vercel that is neither shared between function instances nor kept, and the
+  combination has not been tried.
+- Supabase pauses a free project after a week without activity.
 
 The heading typeface (Source Serif 4) is downloaded from Google Fonts once, at
 build time, and then served from the app itself, so the build step needs
@@ -250,8 +284,9 @@ internet access but visitors make no request to Google.
 
 - Question data is a synthetic mock set, not MargdarshakAI's generated questions.
 - No accounts: an interview cannot be opened from another browser or device.
-- The rate limiter and the evaluation run are in-process, which fits one
-  instance. Several instances would need a shared store and a job queue.
+- The rate limiter is in-process, so its limits apply per server instance.
+  The evaluation run also happens inside the instance that claimed it; the
+  claim itself is one database statement, so two instances cannot both run it.
 - Evaluation continues after the HTTP response. If the process restarts
   mid-run, the report page re-requests it after the 3-minute lock expires.
 - Server STT returns the transcript after the answer ends rather than live.
@@ -265,7 +300,7 @@ internet access but visitors make no request to Google.
 **Completed:** configuration with summary, the full voice loop with all four
 states and controls, error recovery for microphone, device, network and speech
 failures, per-answer evaluation on five criteria, a persistent report,
-idempotent APIs, a documented schema, 78 automated tests, and browser-verified
+idempotent APIs, a documented schema, 94 automated tests, and browser-verified
 flows including a provider outage and recovery.
 
 **Would improve with more time:** a real MargdarshakAI question adapter, live

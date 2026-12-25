@@ -1,6 +1,6 @@
 // Runs the app against the local mock AI gateway (scripts/mock-ai-gateway.mjs)
 // so the server-side LLM and STT paths, and their failure handling, can be
-// tested without real API keys. Uses its own database file.
+// tested without real API keys. Uses its own database folder.
 //
 //   node scripts/dev-with-mock-ai.mjs            app on :3211, gateway on :4010
 import { spawn } from "node:child_process";
@@ -20,7 +20,8 @@ const env = {
   OPENAI_BASE_URL: `http://127.0.0.1:${gatewayPort}`,
   OPENAI_API_KEY: "mock-key-for-local-test-double", // not a real credential
   OPENAI_LLM_MODEL: "mock-evaluator",
-  DATABASE_PATH: "./data/mock-ai.db",
+  DATABASE_PATH: "./data/mock-ai-pg",
+  DATABASE_URL: "",
   LLM_TIMEOUT_MS: "8000",
 };
 

@@ -23,7 +23,7 @@ reliability and security decisions, and the trade-offs behind each choice.
 | C1 | Per-answer evaluation on accuracy, depth, clarity, relevance, communication | `evaluationService`, `rubric.ts` |
 | C2 | Structured report: questions, transcripts, feedback, scores, summary, strengths, improvements | `/report/[id]`, `GET /api/sessions/:id/report` |
 | C3 | Explain criteria; say so when an answer cannot be judged | Rubric panel, `not_evaluable` status |
-| C4 | Report survives refresh | SQLite + anonymous candidate cookie |
+| C4 | Report survives refresh | Postgres + anonymous candidate cookie |
 
 ### Non-functional
 
@@ -71,7 +71,7 @@ flowchart LR
     API --> SP
   end
 
-  DB[(SQLite file)]
+  DB[(Postgres<br/>hosted or embedded)]
   REPO --> DB
 
   subgraph External["External services (keys only on server)"]
@@ -97,7 +97,7 @@ there is no CORS, one build and one container. The layering inside the server is
 strict and one-directional:
 
 ```
-route handler → service → repository → SQLite
+route handler → service → repository → Postgres
                    ↘ provider adapters (questions, LLM, speech)
 ```
 
@@ -340,9 +340,23 @@ Key choices:
 - **CHECK constraints** on every status/enum column: bad states are rejected by
   the database, not only by TypeScript.
 - **Timestamps** are ISO-8601 UTC strings on every lifecycle step.
-- **SQLite** (`better-sqlite3`, WAL mode): zero setup for reviewers, one file to
-  back up, transactions are synchronous and simple. All SQL sits in one
-  repository module, so moving to Postgres is a contained rewrite.
+- **Postgres**, reached through one small interface in `src/server/db/client.ts`
+  (`query`, `exec`, `transaction`). With `DATABASE_URL` it is a hosted database
+  through the `pg` driver; without it, PGlite runs Postgres inside the process
+  and stores it in a folder, so a reviewer needs nothing installed. The same
+  SQL runs in both.
+- **One statement per write.** Creating a session with its questions, and
+  saving an answer with its question status, are each a single statement
+  (`WITH … INSERT … `), so they are atomic without a connection held across
+  several round trips. Status changes are compare-and-set updates.
+- **Hosted-database details:** no named prepared statements (transaction
+  poolers do not support them), a small pool per instance, one retry when a
+  statement fails because the connection was lost, an advisory lock around
+  migrations so instances that start together take turns, and row level
+  security on every table so the provider's public HTTP API cannot read them.
+- The first version used SQLite. The Vercel deployment showed a local file is
+  neither shared nor kept there; the move changed the client and the
+  repository only.
 
 ---
 
@@ -380,7 +394,7 @@ sequenceDiagram
   participant A as API
   participant S as evaluationService
   participant L as AnswerEvaluator (LLM)
-  participant D as SQLite
+  participant D as Postgres
 
   B->>A: POST /sessions/:id/evaluate
   A->>S: requestEvaluation()
@@ -482,11 +496,11 @@ OpenAI-compatible (JSON mode + zod validation), and the heuristic fallback.
 | Decision | Why | Cost / revisit when |
 |---|---|---|
 | Next.js full-stack, one process | One deploy, shared types, no CORS | Split the API out if other clients need it |
-| SQLite | Zero setup, real constraints, single file | Needs a persistent disk; move to Postgres for multi-instance |
+| Postgres, embedded by default and hosted through `DATABASE_URL` | Zero setup locally, shared and durable when hosted, one SQL dialect | Embedded mode needs a disk and fits one instance; the server certificate is verified only when the provider's CA is supplied |
 | In-process evaluation via `after()` | No queue to run for a take-home | A job queue (BullMQ / SQS) once runs must survive deploys |
 | Polling the report every 2s | Trivial and robust | SSE if evaluation gets long |
 | Browser Web Speech as the default | Free, instant, no key | Chromium/Safari only, accuracy varies; server STT is the quality path |
 | Turn-based voice (click to answer) | Predictable, no echo of TTS into the mic | Streaming STT + VAD for a conversational feel |
 | Anonymous cookie instead of login | Brief makes auth optional | Add real auth before any multi-device use |
-| In-memory rate limiter | Enough for one instance | Redis-backed limiter when scaled out |
+| In-memory rate limiter | Enough for one instance | Per-instance on serverless; a database or Redis-backed limiter when it matters |
 | Mock question dataset | No documented upstream API | Replace with the MargdarshakAI adapter when an endpoint exists |

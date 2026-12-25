@@ -19,13 +19,14 @@ ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \
-    DATABASE_PATH=/app/data/interview.db
+    DATABASE_PATH=/app/data/pg
 
 # Standalone output: the server plus only the node_modules it needs.
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 
-# The SQLite file lives on a mounted volume; run as the unprivileged user.
+# Without DATABASE_URL the embedded Postgres keeps its files on this mounted
+# volume. Run as the unprivileged user.
 RUN mkdir -p /app/data && chown -R node:node /app/data
 USER node
 VOLUME ["/app/data"]
