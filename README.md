@@ -46,7 +46,7 @@ are scored by a clearly labelled keyword estimate instead of an AI model.
 Other commands:
 
 ```bash
-npm test            # 94 unit and service tests (in-memory Postgres, no network)
+npm test            # 95 unit and service tests (in-memory Postgres, no network)
 npm run typecheck
 npm run build && npm start
 npm run dev:mock-ai # app on :3211 against a local test double for the AI APIs
@@ -61,6 +61,7 @@ no `NEXT_PUBLIC_` variable, so nothing here reaches the browser bundle.
 | Variable | Default | Purpose |
 |---|---|---|
 | `DATABASE_URL` | unset | Connection string of a hosted Postgres (Supabase, Neon, Railway). Required on serverless hosts such as Vercel |
+| `DATABASE_PASSWORD` | unset | Optional: the database password on its own. `DATABASE_URL` can then be pasted as the dashboard shows it, placeholder included |
 | `DATABASE_PATH` | `./data/pg` | Used only when `DATABASE_URL` is unset: folder for the Postgres that runs inside the app |
 | `DATABASE_CA_CERT` | unset | Optional CA certificate (PEM) of the database provider, to verify the server |
 | `DATABASE_POOL_MAX` | `3` | Database connections kept per server instance |
@@ -261,7 +262,8 @@ The microphone only works on HTTPS or `localhost`, so the demo URL must be HTTPS
    password. Supabase recommends this pooler for serverless functions; its
    direct connection is IPv6 only on the free plan.
 3. In Vercel add `DATABASE_URL` with that string, then redeploy. The tables are
-   created on the first request.
+   created on the first request. Instead of editing the string, it can be
+   pasted unchanged and the password given in `DATABASE_PASSWORD`.
 4. Open `/api/health`: it answers `"database":"postgres"` when the hosted
    database is in use, and `"embedded"` when the variable was not picked up.
 
@@ -300,7 +302,7 @@ internet access but visitors make no request to Google.
 **Completed:** configuration with summary, the full voice loop with all four
 states and controls, error recovery for microphone, device, network and speech
 failures, per-answer evaluation on five criteria, a persistent report,
-idempotent APIs, a documented schema, 94 automated tests, and browser-verified
+idempotent APIs, a documented schema, 95 automated tests, and browser-verified
 flows including a provider outage and recovery.
 
 **Would improve with more time:** a real MargdarshakAI question adapter, live

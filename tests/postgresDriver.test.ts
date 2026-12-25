@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { createServer } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDbForTests, getDb, isConnectionError } from "@/server/db/client";
 import { resetEnvForTests } from "@/server/env";
@@ -19,7 +20,18 @@ import { CANDIDATE, LONG_ANSWER, newSession } from "./helpers";
 
 let server: PGLiteSocketServer;
 let engine: PGlite;
-const port = 55_000 + Math.floor(Math.random() * 5_000);
+let port = 0;
+
+/** Asks the operating system for a port nobody is using. */
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      probe.close(() => (address && typeof address === "object" ? resolve(address.port) : reject(new Error("no port"))));
+    });
+  });
 
 // The app side holds one connection; the server allows a few so that a
 // connection being closed does not block its replacement.
@@ -31,6 +43,7 @@ const startServer = async () => {
 beforeAll(async () => {
   engine = new PGlite();
   await engine.waitReady;
+  port = await freePort();
   await startServer();
 
   await closeDbForTests();

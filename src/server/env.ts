@@ -22,6 +22,9 @@ const envSchema = z.object({
     emptyToUndefined,
     z.string().trim().regex(/^postgres(ql)?:\/\//i).optional(),
   ),
+  // Optional: the database password on its own. When set, the password
+  // position in DATABASE_URL is ignored (it may still hold the placeholder).
+  DATABASE_PASSWORD: z.preprocess(emptyToUndefined, z.string().optional()),
   // Optional PEM certificate of the database provider's CA, to verify the server.
   DATABASE_CA_CERT: optionalString,
   DATABASE_POOL_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(10).default(3)),

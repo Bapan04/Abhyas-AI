@@ -5,7 +5,7 @@ All candidate data used is synthetic.
 
 ## 1. Automated tests
 
-`npm test` runs 94 tests in 9 files against an in-memory Postgres (PGlite) with
+`npm test` runs 95 tests in 9 files against an in-memory Postgres (PGlite) with
 no network access. One file goes through the `pg` driver over a local socket.
 
 | File | Covers |
@@ -17,7 +17,7 @@ no network access. One file goes through the `pg` driver over a local socket.
 | `tests/logging.test.ts` | Log lines are single-line and never contain an upstream response body |
 | `tests/browserSpeech.test.ts` | Question voice against a fake speech engine: installed voice preferred over a network voice, late voice list, an engine that ends without speaking (retry, then reported as unavailable, never as finished), an engine that never starts, cancel and the gap before the next speak |
 | `tests/evaluationService.test.ts` | Happy path, honesty cases, provider outage and recovery, partial failure, single claim under concurrent requests, stale lock, database constraints, session and questions created together or not at all, row level security on every table |
-| `tests/databaseUrl.test.ts` | Reading `DATABASE_URL`: encoded passwords, defaults, options in the address ignored, the dashboard's password placeholder rejected, errors never repeat the address |
+| `tests/databaseUrl.test.ts` | Reading `DATABASE_URL`: encoded passwords, defaults, options in the address ignored, the dashboard's password placeholder rejected, a password given as a separate setting, errors never repeat the address |
 | `tests/postgresDriver.test.ts` | The same services through the `pg` driver against a local Postgres server, with a pool of one connection: schema creation, a whole interview and report, numbers returned as numbers, one winner among simultaneous evaluation requests, recovery after every connection was dropped |
 
 `npm run typecheck` and `npm run build` pass.

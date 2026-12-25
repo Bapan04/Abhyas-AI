@@ -39,7 +39,13 @@ function decode(value: string): string {
   }
 }
 
-export function parseDatabaseUrl(raw: string): DatabaseTarget {
+/**
+ * `separatePassword`, when given, is used as it is and whatever stands in the
+ * password position of the address is ignored. The address can then be pasted
+ * exactly as the provider's dashboard shows it, placeholder included, and the
+ * password needs no percent-encoding.
+ */
+export function parseDatabaseUrl(raw: string, separatePassword?: string): DatabaseTarget {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -53,13 +59,19 @@ export function parseDatabaseUrl(raw: string): DatabaseTarget {
 
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const user = decode(url.username);
-  const password = decode(url.password);
   if (!host || !user) throw new DatabaseUrlError(`is missing the host or the user name. ${HINT}`);
-  if (!password) throw new DatabaseUrlError("has no password.");
 
-  // The dashboard shows a placeholder where the password goes.
-  if (/^\[.*\]$/.test(password) || password.toUpperCase().includes("YOUR-")) {
-    throw new DatabaseUrlError("still contains the password placeholder. Replace it with the database password.");
+  let password = separatePassword ?? "";
+  if (!password) {
+    password = decode(url.password);
+    if (!password) throw new DatabaseUrlError("has no password. Put it in the address or set DATABASE_PASSWORD.");
+
+    // The dashboard shows a placeholder where the password goes.
+    if (/^\[.*\]$/.test(password) || password.toUpperCase().includes("YOUR-")) {
+      throw new DatabaseUrlError(
+        "still contains the password placeholder. Replace it with the database password, or set DATABASE_PASSWORD.",
+      );
+    }
   }
 
   const port = url.port ? Number(url.port) : 5432;

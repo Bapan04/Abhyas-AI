@@ -43,7 +43,7 @@ export interface Database extends Queryable {
 
 function openPostgres(databaseUrl: string): Database {
   const env = getEnv();
-  const target = parseDatabaseUrl(databaseUrl);
+  const target = parseDatabaseUrl(databaseUrl, env.DATABASE_PASSWORD);
   const caCert = env.DATABASE_CA_CERT?.replace(/\\n/g, "\n");
 
   const pool = new Pool({

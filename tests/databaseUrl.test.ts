@@ -46,6 +46,16 @@ describe("reading DATABASE_URL", () => {
     ).toThrow(/placeholder/);
   });
 
+  it("takes the password from a separate setting, leaving the address as the dashboard shows it", () => {
+    const pasted = "postgresql://postgres.ref:[YOUR-DATABASE-PASSWORD]@pooler.example.com:6543/postgres";
+    expect(parseDatabaseUrl(pasted, "p@ss#100%/raw").password).toBe("p@ss#100%/raw");
+    expect(parseDatabaseUrl("postgresql://app@db.example.com/app", "separate").password).toBe("separate");
+    // The separate setting wins over a password written in the address.
+    expect(parseDatabaseUrl("postgresql://app:old@db.example.com/app", "new").password).toBe("new");
+    // An empty separate setting is the same as none.
+    expect(() => parseDatabaseUrl(pasted, "")).toThrow(/placeholder/);
+  });
+
   it("rejects other schemes, a missing password and unreadable addresses", () => {
     expect(() => parseDatabaseUrl("mysql://app:pw@db.example.com/app")).toThrow(/postgresql:\/\//);
     expect(() => parseDatabaseUrl("postgresql://app@db.example.com/app")).toThrow(/no password/);
