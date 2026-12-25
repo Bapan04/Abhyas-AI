@@ -5,9 +5,13 @@ import type { AnswerEvaluator, AnswerJudgement } from "@/server/providers/llm";
 import { createSession, saveAnswer, startSession } from "@/server/services/sessionService";
 import type { SessionDTO } from "@/shared/types";
 
-/** Fresh in-memory database for every test. */
-export function resetState(): void {
-  resetDbForTests();
+/**
+ * Empty database for every test. The embedded Postgres is started once per
+ * test file and its tables are emptied in between, which is much faster than
+ * starting a new one each time.
+ */
+export async function resetState(): Promise<void> {
+  await resetDbForTests();
   resetRateLimitsForTests();
 }
 
@@ -33,10 +37,10 @@ export async function newSession(overrides: Partial<Parameters<typeof createSess
 /** A started session with every question answered (which completes it). */
 export async function completedSession(transcript = LONG_ANSWER): Promise<SessionDTO> {
   const session = await newSession();
-  startSession(CANDIDATE, session.id);
+  await startSession(CANDIDATE, session.id);
   let latest = session;
   for (const question of session.questions) {
-    latest = saveAnswer(CANDIDATE, session.id, question.id, {
+    latest = await saveAnswer(CANDIDATE, session.id, question.id, {
       transcript: `${transcript} (${question.position})`,
       source: "browser_stt",
       edited: false,

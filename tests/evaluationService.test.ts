@@ -20,10 +20,10 @@ beforeEach(resetState);
 
 /** Claim + run with a scripted evaluator, as the API route does. */
 async function evaluateWith(sessionId: string, evaluator: AnswerEvaluator = fakeEvaluator()) {
-  const claimed = repo.claimEvaluation(sessionId, { allowRerun: true });
+  const claimed = await repo.claimEvaluation(sessionId, { allowRerun: true });
   expect(claimed).toBe(true);
   await runEvaluation(sessionId, evaluator);
-  return getReport(CANDIDATE, sessionId);
+  return await getReport(CANDIDATE, sessionId);
 }
 
 describe("evaluation: happy path", () => {
@@ -78,11 +78,11 @@ describe("evaluation: happy path", () => {
 describe("evaluation: honesty about what cannot be scored", () => {
   it("does not score a too-short answer and never calls the model for it", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
+    await startSession(CANDIDATE, session.id);
     const [q0, q1, q2] = session.questions;
-    saveAnswer(CANDIDATE, session.id, q0!.id, { transcript: "um yes", source: "browser_stt", edited: false });
-    saveAnswer(CANDIDATE, session.id, q1!.id, { transcript: LONG_ANSWER, source: "browser_stt", edited: false });
-    skipQuestion(CANDIDATE, session.id, q2!.id);
+    await saveAnswer(CANDIDATE, session.id, q0!.id, { transcript: "um yes", source: "browser_stt", edited: false });
+    await saveAnswer(CANDIDATE, session.id, q1!.id, { transcript: LONG_ANSWER, source: "browser_stt", edited: false });
+    await skipQuestion(CANDIDATE, session.id, q2!.id);
 
     const evaluator = fakeEvaluator();
     const result = await evaluateWith(session.id, evaluator);
@@ -113,11 +113,11 @@ describe("evaluation: honesty about what cannot be scored", () => {
 
   it("bases the overall score only on evaluated answers and lowers confidence", async () => {
     const session = await newSession({ questionCount: 4 });
-    startSession(CANDIDATE, session.id);
-    saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, {
+    await startSession(CANDIDATE, session.id);
+    await saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, {
       transcript: LONG_ANSWER, source: "browser_stt", edited: false,
     });
-    endSession(CANDIDATE, session.id);
+    await endSession(CANDIDATE, session.id);
 
     const result = await evaluateWith(session.id);
     expect(result.report!.counts).toMatchObject({ total: 4, answered: 1, evaluated: 1, unattempted: 3 });
@@ -127,8 +127,8 @@ describe("evaluation: honesty about what cannot be scored", () => {
 
   it("produces a report with no score when nothing was answered", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
-    endSession(CANDIDATE, session.id);
+    await startSession(CANDIDATE, session.id);
+    await endSession(CANDIDATE, session.id);
 
     const evaluator = fakeEvaluator();
     const result = await evaluateWith(session.id, evaluator);
@@ -168,10 +168,10 @@ describe("evaluation: failure and recovery", () => {
 
     // The provider comes back and the candidate presses "Try again".
     const working = fakeEvaluator();
-    expect(repo.claimEvaluation(session.id, { allowRerun: false })).toBe(true);
+    expect(await repo.claimEvaluation(session.id, { allowRerun: false })).toBe(true);
     await runEvaluation(session.id, working);
 
-    const recovered = getReport(CANDIDATE, session.id);
+    const recovered = await getReport(CANDIDATE, session.id);
     expect(recovered.session.status).toBe("evaluated");
     expect(recovered.evaluation.error).toBeNull();
     expect(recovered.report!.counts).toMatchObject({ evaluated: 3, failed: 0 });
@@ -197,13 +197,13 @@ describe("evaluation: failure and recovery", () => {
     expect(failedQuestion.evaluation!.reason).toMatch(/took too long/);
 
     // Retry through the public entry point: allowed because one answer failed.
-    const retry = requestEvaluation(CANDIDATE, session.id);
+    const retry = await requestEvaluation(CANDIDATE, session.id);
     expect(retry.outcome).toBe("started");
     const second = fakeEvaluator();
     await runEvaluation(session.id, second);
 
     expect(second.calls).toBe(1);
-    const final = getReport(CANDIDATE, session.id);
+    const final = await getReport(CANDIDATE, session.id);
     expect(final.report!.counts).toMatchObject({ evaluated: 3, failed: 0 });
   });
 
@@ -236,79 +236,130 @@ describe("evaluation: failure and recovery", () => {
 describe("evaluation: concurrency and duplicates", () => {
   it("lets exactly one of several simultaneous requests start the run", async () => {
     const session = await completedSession();
-    const outcomes = [1, 2, 3, 4].map(() => requestEvaluation(CANDIDATE, session.id).outcome);
+    const results = await Promise.all([1, 2, 3, 4].map(() => requestEvaluation(CANDIDATE, session.id)));
+    const outcomes = results.map((result) => result.outcome);
     expect(outcomes.filter((o) => o === "started")).toHaveLength(1);
     expect(outcomes.filter((o) => o === "already_running")).toHaveLength(3);
   });
 
   it("is a no-op once a clean report exists", async () => {
     const session = await completedSession();
-    const first = requestEvaluation(CANDIDATE, session.id);
+    const first = await requestEvaluation(CANDIDATE, session.id);
     await first.run!();
-    const again = requestEvaluation(CANDIDATE, session.id);
+    const again = await requestEvaluation(CANDIDATE, session.id);
     expect(again.outcome).toBe("already_done");
     expect(again.run).toBeNull();
   });
 
   it("re-claims a run whose process died (stale lock)", async () => {
     const session = await completedSession();
-    expect(repo.claimEvaluation(session.id, { allowRerun: false })).toBe(true);
-    expect(repo.claimEvaluation(session.id, { allowRerun: false })).toBe(false);
+    expect(await repo.claimEvaluation(session.id, { allowRerun: false })).toBe(true);
+    expect(await repo.claimEvaluation(session.id, { allowRerun: false })).toBe(false);
 
     // Simulate a crash 10 minutes ago: the lock is never released.
     const longAgo = new Date(Date.now() - 10 * 60_000).toISOString();
-    getDb().prepare("UPDATE interview_sessions SET evaluation_started_at = ? WHERE id = ?").run(longAgo, session.id);
+    const db = await getDb();
+    await db.query("UPDATE interview_sessions SET evaluation_started_at = $1 WHERE id = $2", [longAgo, session.id]);
 
-    const retry = requestEvaluation(CANDIDATE, session.id);
+    const retry = await requestEvaluation(CANDIDATE, session.id);
     expect(retry.outcome).toBe("started");
     await retry.run!();
-    expect(getReport(CANDIDATE, session.id).session.status).toBe("evaluated");
+    expect((await getReport(CANDIDATE, session.id)).session.status).toBe("evaluated");
   });
 
   it("refuses to evaluate an interview that has not ended", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
-    expect(() => requestEvaluation(CANDIDATE, session.id)).toThrow(/End the interview/);
+    await startSession(CANDIDATE, session.id);
+    await expect(requestEvaluation(CANDIDATE, session.id)).rejects.toThrow(/End the interview/);
   });
 
   it("does not expose a report to another candidate", async () => {
     const session = await completedSession();
     await evaluateWith(session.id);
-    expect(() => getReport(OTHER_CANDIDATE, session.id)).toThrow(/not found/);
-    expect(() => requestEvaluation(OTHER_CANDIDATE, session.id)).toThrow(/not found/);
+    await expect(getReport(OTHER_CANDIDATE, session.id)).rejects.toThrow(/not found/);
+    await expect(requestEvaluation(OTHER_CANDIDATE, session.id)).rejects.toThrow(/not found/);
   });
 });
 
 describe("database constraints", () => {
   it("rejects a score on an evaluation that is not 'evaluated'", async () => {
     const session = await completedSession();
-    const answerId = repo.listQuestions(session.id)[0]!.answer!.id;
-    expect(() =>
-      getDb()
-        .prepare(
-          `INSERT INTO answer_evaluations (id, answer_id, status, score, provider, model, created_at, updated_at)
-           VALUES ('x', ?, 'failed', 50, 'p', 'm', 't', 't')`,
-        )
-        .run(answerId),
-    ).toThrow(/CHECK constraint/);
+    const answerId = (await repo.listQuestions(session.id))[0]!.answer!.id;
+    const db = await getDb();
+    await expect(
+      db.query(
+        `INSERT INTO answer_evaluations (id, answer_id, status, score, provider, model, created_at, updated_at)
+         VALUES ('x', $1, 'failed', 50, 'p', 'm', 't', 't')`,
+        [answerId],
+      ),
+    ).rejects.toThrow(/check constraint/);
   });
 
   it("rejects an invalid status and a duplicate question position", async () => {
     const session = await newSession();
-    const db = getDb();
-    expect(() => db.prepare("UPDATE interview_sessions SET status = 'paused' WHERE id = ?").run(session.id)).toThrow(/CHECK constraint/);
-    expect(() =>
-      db.prepare("UPDATE session_questions SET position = 0 WHERE session_id = ? AND position = 1").run(session.id),
-    ).toThrow(/UNIQUE constraint/);
+    const db = await getDb();
+    await expect(
+      db.query("UPDATE interview_sessions SET status = 'paused' WHERE id = $1", [session.id]),
+    ).rejects.toThrow(/check constraint/);
+    await expect(
+      db.query("UPDATE session_questions SET position = 0 WHERE session_id = $1 AND position = 1", [session.id]),
+    ).rejects.toThrow(/unique constraint/);
+  });
+
+  it("rejects a second session with the same client request id", async () => {
+    const session = await newSession();
+    const db = await getDb();
+    await expect(
+      db.query(
+        `INSERT INTO interview_sessions
+           (id, candidate_id, client_request_id, topics, question_count, question_source, created_at, updated_at)
+         SELECT 'copy', candidate_id, client_request_id, topics, question_count, question_source, created_at, updated_at
+           FROM interview_sessions WHERE id = $1`,
+        [session.id],
+      ),
+    ).rejects.toThrow(/unique constraint/);
+  });
+
+  it("creates a session and its questions together or not at all", async () => {
+    const db = await getDb();
+    const question = {
+      sourceQuestionId: "q", text: "t", category: "c", topic: "x",
+      difficulty: "easy" as const, kind: "technical" as const, expectedPoints: [],
+    };
+    await expect(
+      repo.insertSessionWithQuestions({
+        candidateId: CANDIDATE,
+        clientRequestId: "33333333-3333-4333-8333-333333333333",
+        role: null,
+        topics: ["x"],
+        difficulty: null,
+        questionSource: "test",
+        notice: null,
+        // The second question breaks a rule, so the whole statement must fail.
+        questions: [question, { ...question, kind: "riddle" as never }],
+      }),
+    ).rejects.toThrow(/check constraint/);
+    const { rows } = await db.query("SELECT COUNT(*)::int AS n FROM interview_sessions");
+    expect(rows[0]!.n).toBe(0);
   });
 
   it("cascades deletes from a session to its questions, answers and evaluations", async () => {
     const session = await completedSession();
     await evaluateWith(session.id);
-    const db = getDb();
-    db.prepare("DELETE FROM interview_sessions WHERE id = ?").run(session.id);
+    const db = await getDb();
+    await db.query("DELETE FROM interview_sessions WHERE id = $1", [session.id]);
     for (const table of ["session_questions", "answers", "answer_evaluations", "session_reports"]) {
-      expect((db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(0);
+      const { rows } = await db.query(`SELECT COUNT(*)::int AS n FROM ${table}`);
+      expect(rows[0]!.n).toBe(0);
     }
+  });
+
+  it("keeps the tables closed to a hosted database's public HTTP API", async () => {
+    const db = await getDb();
+    const { rows } = await db.query(
+      `SELECT relname FROM pg_class
+        WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND NOT relrowsecurity`,
+    );
+    expect(rows.map((row) => row.relname)).toEqual([]);
   });
 });

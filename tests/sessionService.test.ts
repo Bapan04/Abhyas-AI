@@ -15,9 +15,9 @@ import { CANDIDATE, LONG_ANSWER, OTHER_CANDIDATE, newSession, resetState } from 
 
 const answer = (transcript = LONG_ANSWER) => ({ transcript, source: "browser_stt" as const, edited: false });
 
-function expectAppError(run: () => unknown, status: number, code?: string): void {
+async function expectAppError(run: () => Promise<unknown>, status: number, code?: string): Promise<void> {
   try {
-    run();
+    await run();
   } catch (error) {
     expect(error).toBeInstanceOf(AppError);
     expect((error as AppError).status).toBe(status);
@@ -54,7 +54,7 @@ describe("creating a session", () => {
     expect(first.created).toBe(true);
     expect(second.created).toBe(false);
     expect(second.session.id).toBe(first.session.id);
-    expect(listSessions(CANDIDATE)).toHaveLength(1);
+    expect(await listSessions(CANDIDATE)).toHaveLength(1);
   });
 
   it("rejects unknown topics and roles", async () => {
@@ -79,33 +79,33 @@ describe("creating a session", () => {
 describe("ownership", () => {
   it("hides a session from other candidates and anonymous visitors", async () => {
     const session = await newSession();
-    expectAppError(() => getSession(OTHER_CANDIDATE, session.id), 404);
-    expectAppError(() => getSession(null, session.id), 404);
-    expectAppError(() => startSession(OTHER_CANDIDATE, session.id), 404);
-    expectAppError(() => endSession(OTHER_CANDIDATE, session.id), 404);
-    expect(listSessions(OTHER_CANDIDATE)).toEqual([]);
-    expect(listSessions(null)).toEqual([]);
+    await expectAppError(() => getSession(OTHER_CANDIDATE, session.id), 404);
+    await expectAppError(() => getSession(null, session.id), 404);
+    await expectAppError(() => startSession(OTHER_CANDIDATE, session.id), 404);
+    await expectAppError(() => endSession(OTHER_CANDIDATE, session.id), 404);
+    expect(await listSessions(OTHER_CANDIDATE)).toEqual([]);
+    expect(await listSessions(null)).toEqual([]);
   });
 });
 
 describe("running an interview", () => {
   it("requires the interview to be started before answering", async () => {
     const session = await newSession();
-    expectAppError(() => saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer()), 409, "session_not_started");
+    await expectAppError(() => saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer()), 409, "session_not_started");
   });
 
   it("start is idempotent", async () => {
     const session = await newSession();
-    const first = startSession(CANDIDATE, session.id);
-    const second = startSession(CANDIDATE, session.id);
+    const first = await startSession(CANDIDATE, session.id);
+    const second = await startSession(CANDIDATE, session.id);
     expect(first.status).toBe("in_progress");
     expect(second.startedAt).toBe(first.startedAt);
   });
 
   it("saves an answer and advances progress", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
-    const updated = saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer());
+    await startSession(CANDIDATE, session.id);
+    const updated = await saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer());
     expect(updated.questions[0]!.status).toBe("answered");
     expect(updated.questions[0]!.answer).toMatchObject({ transcript: LONG_ANSWER, source: "browser_stt", revision: 1 });
     expect(updated.progress).toEqual({ total: 3, answered: 1, skipped: 0, pending: 2 });
@@ -114,21 +114,21 @@ describe("running an interview", () => {
 
   it("a duplicate submit does not create a second answer or bump the revision", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
+    await startSession(CANDIDATE, session.id);
     const questionId = session.questions[0]!.id;
-    saveAnswer(CANDIDATE, session.id, questionId, answer());
-    saveAnswer(CANDIDATE, session.id, questionId, answer());
-    const after = saveAnswer(CANDIDATE, session.id, questionId, answer());
+    await saveAnswer(CANDIDATE, session.id, questionId, answer());
+    await saveAnswer(CANDIDATE, session.id, questionId, answer());
+    const after = await saveAnswer(CANDIDATE, session.id, questionId, answer());
     expect(after.questions[0]!.answer!.revision).toBe(1);
     expect(after.progress.answered).toBe(1);
   });
 
   it("a changed answer overwrites the old one and bumps the revision", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
+    await startSession(CANDIDATE, session.id);
     const questionId = session.questions[0]!.id;
-    saveAnswer(CANDIDATE, session.id, questionId, answer("first attempt at answering this question"));
-    const after = saveAnswer(CANDIDATE, session.id, questionId, {
+    await saveAnswer(CANDIDATE, session.id, questionId, answer("first attempt at answering this question"));
+    const after = await saveAnswer(CANDIDATE, session.id, questionId, {
       transcript: "a corrected and better answer to the question", source: "browser_stt", edited: true,
     });
     expect(after.questions[0]!.answer).toMatchObject({
@@ -138,23 +138,23 @@ describe("running an interview", () => {
 
   it("skips a question, idempotently, and refuses to skip an answered one", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
+    await startSession(CANDIDATE, session.id);
     const [q0, q1] = session.questions;
-    skipQuestion(CANDIDATE, session.id, q0!.id);
-    const again = skipQuestion(CANDIDATE, session.id, q0!.id);
+    await skipQuestion(CANDIDATE, session.id, q0!.id);
+    const again = await skipQuestion(CANDIDATE, session.id, q0!.id);
     expect(again.progress).toEqual({ total: 3, answered: 0, skipped: 1, pending: 2 });
 
-    saveAnswer(CANDIDATE, session.id, q1!.id, answer());
-    expectAppError(() => skipQuestion(CANDIDATE, session.id, q1!.id), 409, "already_answered");
+    await saveAnswer(CANDIDATE, session.id, q1!.id, answer());
+    await expectAppError(() => skipQuestion(CANDIDATE, session.id, q1!.id), 409, "already_answered");
   });
 
   it("completes automatically when the last question is resolved", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
+    await startSession(CANDIDATE, session.id);
     const [q0, q1, q2] = session.questions;
-    saveAnswer(CANDIDATE, session.id, q0!.id, answer());
-    skipQuestion(CANDIDATE, session.id, q1!.id);
-    const done = saveAnswer(CANDIDATE, session.id, q2!.id, answer());
+    await saveAnswer(CANDIDATE, session.id, q0!.id, answer());
+    await skipQuestion(CANDIDATE, session.id, q1!.id);
+    const done = await saveAnswer(CANDIDATE, session.id, q2!.id, answer());
     expect(done.status).toBe("completed");
     expect(done.endReason).toBe("finished");
     expect(done.endedAt).not.toBeNull();
@@ -162,38 +162,38 @@ describe("running an interview", () => {
 
   it("a retried save of the final answer still succeeds after completion", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
-    for (const q of session.questions.slice(0, 2)) saveAnswer(CANDIDATE, session.id, q.id, answer());
+    await startSession(CANDIDATE, session.id);
+    for (const q of session.questions.slice(0, 2)) await saveAnswer(CANDIDATE, session.id, q.id, answer());
     const last = session.questions[2]!.id;
-    saveAnswer(CANDIDATE, session.id, last, answer());
+    await saveAnswer(CANDIDATE, session.id, last, answer());
     // The response was lost; the client retries the identical request.
-    const retried = saveAnswer(CANDIDATE, session.id, last, answer());
+    const retried = await saveAnswer(CANDIDATE, session.id, last, answer());
     expect(retried.status).toBe("completed");
     expect(retried.questions[2]!.answer!.revision).toBe(1);
   });
 
   it("ends early, keeps the answers, and locks further changes", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
-    saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer());
+    await startSession(CANDIDATE, session.id);
+    await saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer());
 
-    const ended = endSession(CANDIDATE, session.id);
+    const ended = await endSession(CANDIDATE, session.id);
     expect(ended.status).toBe("completed");
     expect(ended.endReason).toBe("ended_early");
     expect(ended.progress).toEqual({ total: 3, answered: 1, skipped: 0, pending: 2 });
 
     // Ending twice is harmless; changing answers afterwards is refused.
-    expect(endSession(CANDIDATE, session.id).endedAt).toBe(ended.endedAt);
-    expectAppError(() => saveAnswer(CANDIDATE, session.id, session.questions[1]!.id, answer()), 409, "session_ended");
-    expectAppError(() => skipQuestion(CANDIDATE, session.id, session.questions[1]!.id), 409, "session_ended");
-    expectAppError(() => startSession(CANDIDATE, session.id), 409, "session_ended");
+    expect((await endSession(CANDIDATE, session.id)).endedAt).toBe(ended.endedAt);
+    await expectAppError(() => saveAnswer(CANDIDATE, session.id, session.questions[1]!.id, answer()), 409, "session_ended");
+    await expectAppError(() => skipQuestion(CANDIDATE, session.id, session.questions[1]!.id), 409, "session_ended");
+    await expectAppError(() => startSession(CANDIDATE, session.id), 409, "session_ended");
   });
 
   it("survives a 'refresh': state is read back from the database", async () => {
     const session = await newSession();
-    startSession(CANDIDATE, session.id);
-    saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer());
-    const reloaded = getSession(CANDIDATE, session.id);
+    await startSession(CANDIDATE, session.id);
+    await saveAnswer(CANDIDATE, session.id, session.questions[0]!.id, answer());
+    const reloaded = await getSession(CANDIDATE, session.id);
     expect(reloaded.questions.find((q) => q.status === "pending")!.position).toBe(1);
     expect(reloaded.questions[0]!.answer!.transcript).toBe(LONG_ANSWER);
   });
@@ -201,7 +201,7 @@ describe("running an interview", () => {
   it("rejects a question id from another session", async () => {
     const a = await newSession();
     const b = await newSession();
-    startSession(CANDIDATE, a.id);
-    expectAppError(() => saveAnswer(CANDIDATE, a.id, b.questions[0]!.id, answer()), 404);
+    await startSession(CANDIDATE, a.id);
+    await expectAppError(() => saveAnswer(CANDIDATE, a.id, b.questions[0]!.id, answer()), 404);
   });
 });

@@ -8,7 +8,10 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
-    // Each test file gets its own in-memory database.
-    env: { DATABASE_PATH: ":memory:", LLM_PROVIDER: "heuristic" },
+    // Each test file gets its own in-memory Postgres. Starting it takes a
+    // couple of seconds, once per file, hence the longer timeouts.
+    env: { DATABASE_PATH: ":memory:", DATABASE_URL: "", LLM_PROVIDER: "heuristic" },
+    hookTimeout: 60_000,
+    testTimeout: 30_000,
   },
 });
